@@ -21,6 +21,7 @@ module Options = Oxcaml_args.Make_optcomp_options
         (Oxcaml_args.Default.Optmain)
 
 let main unix argv ppf ~flambda2 =
+  Vox_verify.install ();
   native_code := true;
   let columns =
     match Sys.getenv "COLUMNS" with
@@ -60,7 +61,7 @@ let main unix argv ppf ~flambda2 =
         (use 'ocamlopt -depend -help' for details)"];
     Clflags.Opt_flag_handler.set Oxcaml_flags.opt_flag_handler;
     Compenv.parse_arguments (ref argv) Compenv.anonymous "ocamlopt";
-    Compmisc.read_clflags_from_env ();
+    Location.read_clflags_from_env ();
     (* Set platform-appropriate DWARF fission default when oxcaml-dwarf is
        enabled *)
     if Config.oxcaml_dwarf &&
@@ -100,9 +101,15 @@ let main unix argv ppf ~flambda2 =
       end
     end;
     Compenv.readenv ppf Before_link;
+    Vox_audit.check_probability_options ();
+    if !Vox_trust.probabilistic && !Oxcaml_flags.use_cached_generic_functions
+    then Location.raise_errorf
+      "Probabilistic admission: cached generic-function objects are \
+       unsupported";
     if
       List.length (List.filter (fun x -> !x)
                      [make_package; make_archive; shared; instantiate;
+                      functorize;
                       Compenv.stop_early; output_c_object]) > 1
     then
     begin
@@ -110,7 +117,7 @@ let main unix argv ppf ~flambda2 =
       match !stop_after with
       | None ->
           Compenv.fatal "Please specify at most one of -pack, -a, -shared, -c, \
-                         -output-obj, -instantiate";
+                         -output-obj, -instantiate, -functorize";
       | Some ((P.Parsing | P.Typing | P.Lambda | P.Middle_end | P.Linearization
               | P.Simplify_cfg | P.Emit | P.Selection
               | P.Register_allocation | P.Llvmize) as p) ->
@@ -154,6 +161,16 @@ let main unix argv ppf ~flambda2 =
       Compiler.instantiate ~src ~args target;
       Warnings.check_fatal ();
     end
+    else if !functorize then begin
+      Compmisc.init_path ();
+      let target = Compenv.extract_output !output_name in
+      let input_module_names =
+        Compenv.get_objfiles ~with_ocamlparam:false
+        |> Functorizer.validate_inputs
+      in
+      Compiler.functorize input_module_names target;
+      Warnings.check_fatal ();
+    end
     else if !shared then begin
       Compmisc.init_path ();
       let target = Compenv.extract_output !output_name in
@@ -181,8 +198,29 @@ let main unix argv ppf ~flambda2 =
       Compmisc.init_path ();
       Compmisc.with_ppf_dump ~file_prefix:target (fun ppf_dump ->
           let objs = Compenv.get_objfiles ~with_ocamlparam:true in
-          Compiler.link
-            ~ppf_dump objs target);
+          Vox_audit.native_probability_object := (fun file ->
+            let info, crc = Compilenv.read_unit_info file in
+            if info.ui_requires_metaprogramming
+               || info.ui_quoted_cmi <> [] || info.ui_quoted_cmx <> []
+            then Location.raise_errorf
+              "Probabilistic admission: %s requires metaprogramming" file;
+            let imports values = List.map (fun value ->
+              Compilation_unit.Name.to_string (Import_info.name value),
+              Option.map Digest.to_hex (Import_info.crc value)) values in
+            Some { Vox_audit.unit_name =
+                     Compilation_unit.name_as_string info.ui_unit;
+                   ordinary = Compilation_unit.is_plain_name info.ui_unit
+                     && info.ui_arg_descr = None
+                     && (match info.ui_format with
+                         | Lambda.Mb_struct _ -> true
+                         | Lambda.Mb_instantiating_functor _ -> false);
+                   record = Compilenv.read_vox_record file;
+                   imports = imports info.ui_imports_cmi;
+                   native_imports = imports info.ui_imports_cmx;
+                   native_digest = Some (Digest.to_hex crc) });
+          Vox_audit.admit_probability ~native:true objs;
+          Compiler.link ~ppf_dump objs target;
+          Vox_audit.print_probability_admission ());
       Warnings.check_fatal ();
     end;
   with

@@ -26,6 +26,9 @@ val version: string
 val bindir: string
 (** The directory containing the binary programs *)
 
+val standard_library_default: string
+(** The installation directory, before environment overrides. *)
+
 val standard_library: string
 (** The directory containing the standard libraries *)
 
@@ -363,7 +366,7 @@ val parameterised_modules : bool
 (** Whether parameterised modules are supported *)
 
 val syntax_quotations : bool
-(** Whether runtime quotations syntax is enabled. *)
+(** Whether quote [<[_]>] and splice [$] syntax is enabled. *)
 
 (** Access to configuration values *)
 val print_config : out_channel -> unit

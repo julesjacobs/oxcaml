@@ -19,6 +19,7 @@ open Clflags
 module Options = Main_args.Make_bytecomp_options (Main_args.Default.Main)
 
 let main argv ppf =
+  Vox_verify.install ();
   let program = "ocamlc" in
   Clflags.add_arguments __LOC__ Options.list;
   Clflags.add_arguments __LOC__
@@ -28,7 +29,7 @@ let main argv ppf =
   match
     Compenv.readenv ppf Before_args;
     Compenv.parse_arguments (ref argv) Compenv.anonymous program;
-    Compmisc.read_clflags_from_env ();
+    Location.read_clflags_from_env ();
     if !Clflags.plugin then
       Compenv.fatal "-plugin is only supported up to OCaml 4.08.0";
     begin try
@@ -48,11 +49,12 @@ let main argv ppf =
     if Clflags.(should_stop_after Compiler_pass.Lambda)
       then raise Continue;
     Compenv.readenv ppf Before_link;
+    Vox_audit.check_probability_options ();
     if
       List.length
         (List.filter (fun x -> !x)
            [make_archive;make_package;Compenv.stop_early;output_c_object;
-            instantiate])
+            instantiate;functorize])
         > 1
     then begin
       let module P = Clflags.Compiler_pass in
@@ -60,7 +62,7 @@ let main argv ppf =
       | None ->
           Compenv.fatal
             "Please specify at most one of -pack, -a, -c, -output-obj, \
-             -instantiate";
+             -instantiate, -functorize";
       | Some ((P.Parsing | P.Typing | P.Lambda) as p) ->
         assert (P.is_compilation_pass p);
         Printf.ksprintf Compenv.fatal
@@ -106,6 +108,16 @@ let main argv ppf =
       Byteinstantiator.instantiate ~src ~args target;
       Warnings.check_fatal ();
     end
+    else if !functorize then begin
+      Compmisc.init_path ();
+      let target = Compenv.extract_output !output_name in
+      let input_module_names =
+        Compenv.get_objfiles ~with_ocamlparam:false
+        |> Functorizer.validate_inputs
+      in
+      Bytefunctorizer.functorize input_module_names target;
+      Warnings.check_fatal ();
+    end
     else if not !Compenv.stop_early && !objfiles <> [] then begin
       let target =
         if !output_c_object && not !output_complete_executable then
@@ -124,7 +136,10 @@ let main argv ppf =
           Compenv.default_output !output_name
       in
       Compmisc.init_path ();
-      Bytelink.link (Compenv.get_objfiles ~with_ocamlparam:true) target;
+      let objects = Compenv.get_objfiles ~with_ocamlparam:true in
+      Vox_audit.admit_probability ~native:false objects;
+      Bytelink.link objects target;
+      Vox_audit.print_probability_admission ();
       Warnings.check_fatal ();
     end;
   with

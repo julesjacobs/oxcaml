@@ -50,6 +50,12 @@ val unsafe: t -> unsafe subst
 
 val add_type: Ident.t -> Path.t -> 'k subst -> 'k subst
 val add_module: Ident.t -> Path.t -> 'k subst -> 'k subst
+(* Value paths occur in types only inside refinement predicates. *)
+val add_value: Ident.t -> Path.t -> 'k subst -> 'k subst
+(* Rename a term identifier bound by a type former. *)
+val add_bound_value: Ident.t -> Ident.t -> 'k subst -> 'k subst
+(* Installed by Ctype to preserve record-field binder scope under copying. *)
+val register_refinement_field_binders : (Ident.t list -> unit) ref
 val add_modtype: Ident.t -> Path.t -> 'k subst -> 'k subst
 val add_jkind: Ident.t -> Path.t -> t -> t
 
@@ -86,6 +92,12 @@ val type_path: t -> Path.t -> Path.t
 val modtype_path: t -> Path.t -> Path.t
 
 val type_expr: t -> type_expr -> type_expr
+
+(** Rename the first arrow's binder in its codomain, preserving corresponding
+    internal arrow binders when their target identifiers are fresh in the
+    source codomain. Other binders use the ordinary substitution rules. *)
+val align_arrow_codomains :
+  Ident.t -> type_expr -> Ident.t -> type_expr -> type_expr
 val class_type: t -> class_type -> class_type
 val value_description: t -> value_description -> value_description
 val type_declaration: t -> type_declaration -> type_declaration
